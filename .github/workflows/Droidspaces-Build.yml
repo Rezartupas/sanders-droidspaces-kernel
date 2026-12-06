@@ -7,15 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       ksu_ref:
-        description: 'BakaSU version (branch, tag or commit). E.g. main'
+        description: 'BakaSU version (tag, branch, or commit). E.g. v4.2.0-rc3'
         required: false
-        default: 'main'
+        default: 'v4.2.0-rc3'
         type: string
 
 jobs:
   build-sanders-droidspaces-ksu:
     name: sanders 4.9.337 Droidspaces + BakaSU
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out CI repo
@@ -34,6 +34,7 @@ jobs:
             libssl-dev \
             zip \
             python3
+          make --version
 
       - name: Clone sanders 4.9.337 kernel and apply Droidspaces + BakaSU patches
         run: |
@@ -48,11 +49,14 @@ jobs:
 
       - name: Build kernel
         working-directory: kernel
+        shell: bash
         env:
           WITH_KSU: '1'
           WITH_OC: '0'
-          KSU_REF: ${{ inputs.ksu_ref || 'main' }}
-        run: ./build.sh
+          KSU_REF: ${{ inputs.ksu_ref || 'v4.2.0-rc3' }}
+        run: |
+          set -o pipefail
+          ./build.sh 2>&1 | tee ../build.log
 
       - name: Upload kernel artifact
         uses: actions/upload-artifact@v4
@@ -62,3 +66,11 @@ jobs:
             kernel/Aurora-Kernel-sanders*.zip
             kernel/out/.config
           if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-log
+          path: build.log
+          if-no-files-found: ignore
