@@ -1,0 +1,64 @@
+name: Droidspaces Kernel Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      ksu_ref:
+        description: 'BakaSU version (branch, tag or commit). E.g. main'
+        required: false
+        default: 'main'
+        type: string
+
+jobs:
+  build-sanders-droidspaces-ksu:
+    name: sanders 4.9.337 Droidspaces + BakaSU
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out CI repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi \
+            device-tree-compiler \
+            bc \
+            bison \
+            flex \
+            libssl-dev \
+            zip \
+            python3
+
+      - name: Clone sanders 4.9.337 kernel and apply Droidspaces + BakaSU patches
+        run: |
+          git clone --depth=20 --single-branch --branch 4.9.337 \
+            https://github.com/Sanders-Revived/kernel_motorola_msm8953.git kernel
+          cd kernel
+          git config user.name "Droidspaces Builder"
+          git config user.email "builder@local"
+          git checkout a71f2bd5d
+          git revert --no-edit 7d48c4006
+          git apply ../droidspaces.patch
+
+      - name: Build kernel
+        working-directory: kernel
+        env:
+          WITH_KSU: '1'
+          WITH_OC: '0'
+          KSU_REF: ${{ inputs.ksu_ref || 'main' }}
+        run: ./build.sh
+
+      - name: Upload kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Droidspaces-Kernel-sanders-4.9.337-KSU
+          path: |
+            kernel/Aurora-Kernel-sanders*.zip
+            kernel/out/.config
+          if-no-files-found: error
