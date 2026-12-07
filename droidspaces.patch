@@ -136,11 +136,77 @@ index 744ec9af4..1d880b7c5 100755
  }
  
  build_kernel() {
+diff --git a/fs/file.c b/fs/file.c
+index 09f3888..6bdde17 100644
+--- a/fs/file.c
++++ b/fs/file.c
+@@ -717,6 +717,16 @@ static inline void __range_cloexec(struct files_struct *cur_fds,
+ static inline void __range_close(struct files_struct *cur_fds, unsigned int fd,
+ 				 unsigned int max_fd)
+ {
++	unsigned n;
++
++	/*
++	 * Clamp max_fd to the last valid fdtable index (systemd calls close_range(3, ~0U, 0)).
++	 */
++	spin_lock(&cur_fds->file_lock);
++	n = last_fd(files_fdtable(cur_fds));
++	spin_unlock(&cur_fds->file_lock);
++	max_fd = min(max_fd, n);
++
+ 	while (fd <= max_fd) {
+ 		struct file *file;
+ 
 diff --git a/kernel/cgroup/cgroup.c b/kernel/cgroup/cgroup.c
-index 8e0064828..159ca7936 100644
+index 8e00648..7863679 100644
 --- a/kernel/cgroup/cgroup.c
 +++ b/kernel/cgroup/cgroup.c
-@@ -3760,6 +3760,13 @@ static int cgroup_add_file(struct cgroup_subsys_state *css, struct cgroup *cgrp,
+@@ -3446,6 +3446,7 @@ static int cgroup_cpu_pressure_show(struct seq_file *seq, void *v)
+ static ssize_t cgroup_pressure_write(struct kernfs_open_file *of, char *buf,
+ 					  size_t nbytes, enum psi_res res)
+ {
++	struct cgroup_file_ctx *ctx = of->priv;
+ 	struct psi_trigger *new;
+ 	struct cgroup *cgrp;
+ 
+@@ -3457,7 +3458,7 @@ static ssize_t cgroup_pressure_write(struct kernfs_open_file *of, char *buf,
+ 	cgroup_kn_unlock(of->kn);
+ 
+ 	/* Allow only one trigger per file descriptor */
+-	if (of->priv) {
++	if (ctx->psi.trigger) {
+ 		cgroup_put(cgrp);
+ 		return -EBUSY;
+ 	}
+@@ -3468,7 +3469,7 @@ static ssize_t cgroup_pressure_write(struct kernfs_open_file *of, char *buf,
+ 		return PTR_ERR(new);
+ 	}
+ 
+-	smp_store_release(&of->priv, new);
++	smp_store_release(&ctx->psi.trigger, new);
+ 	cgroup_put(cgrp);
+ 
+ 	return nbytes;
+@@ -3498,12 +3499,16 @@ static ssize_t cgroup_cpu_pressure_write(struct kernfs_open_file *of,
+ static unsigned int cgroup_pressure_poll(struct kernfs_open_file *of,
+ 					 poll_table *pt)
+ {
+-	return psi_trigger_poll(&of->priv, of->file, pt);
++	struct cgroup_file_ctx *ctx = of->priv;
++
++	return psi_trigger_poll(&ctx->psi.trigger, of->file, pt);
+ }
+ 
+ static void cgroup_pressure_release(struct kernfs_open_file *of)
+ {
+-	psi_trigger_destroy(of->priv);
++	struct cgroup_file_ctx *ctx = of->priv;
++
++	psi_trigger_destroy(ctx->psi.trigger);
+ }
+ 
+ bool cgroup_psi_enabled(void)
+@@ -3760,6 +3765,13 @@ static int cgroup_add_file(struct cgroup_subsys_state *css, struct cgroup *cgrp,
  		spin_unlock_irq(&cgroup_file_kn_lock);
  	}
  
